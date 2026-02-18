@@ -98,6 +98,68 @@ npm run dev:workers  # Worker service
 - **API Docs**: http://localhost:3001/api/docs
 - **MinIO Console**: http://localhost:9001 (minioadmin/minioadmin)
 
+## Local Scripts (Windows PowerShell)
+
+To simplify local startup and troubleshooting, use the helper scripts in the project root:
+
+```powershell
+# Start Docker deps + API + Web (with fallback if web dev has EPERM)
+.\start-local.ps1
+
+# Check ports, health endpoints, node processes, and tail logs
+.\status-local.ps1
+
+# Stop local API/Web processes
+.\stop-local.ps1
+```
+
+Optional flags:
+
+```powershell
+.\start-local.ps1 -SkipDocker
+.\start-local.ps1 -SkipInstall
+```
+
+## Troubleshooting (Local)
+
+### ERR_CONNECTION_REFUSED (localhost:3000 ou localhost:3001)
+
+1. Execute:
+```powershell
+.\status-local.ps1
+```
+2. Se portas `3000/3001` estiverem fechadas:
+```powershell
+.\start-local.ps1
+```
+
+### API cai com `ECONNREFUSED 127.0.0.1:9000`
+
+Causa: MinIO nao esta rodando.
+
+```powershell
+docker compose up -d
+```
+
+Depois suba novamente:
+```powershell
+.\start-local.ps1 -SkipInstall
+```
+
+### `spawn EPERM` no `dev:web`
+
+O script `start-local.ps1` ja tenta fallback automatico:
+- detecta `spawn EPERM`
+- roda `build` do web
+- sobe `start` do web
+
+### Encerrar tudo e reiniciar limpo
+
+```powershell
+.\stop-local.ps1
+.\start-local.ps1
+```
+
 ## 📦 Workspace Commands
 
 ```bash
