@@ -31,6 +31,8 @@ if (!validation.valid) {
 - 🔒 Fail-secure (rejeita se scanner offline)
 - 📊 Estatísticas de detecção
 - ⚡ Scan de buffer ou arquivo
+- ✅ Integrado ao fluxo real de upload em `files.service.ts`
+- ✅ Bloqueia upload com `400` (infectado) e `503` (scanner indisponível)
 
 **Docker Setup:**
 ```bash
@@ -173,6 +175,13 @@ curl -X POST -F "file=@fake.pdf" /upload
 # EICAR test file
 curl -X POST -F "file=@eicar.txt" /upload
 # Expected: 400 - Malware detectado
+```
+
+### Scanner Offline Test
+```bash
+# Parar ClamAV e tentar upload
+curl -X POST -F "file=@sample.pdf" /upload
+# Expected: 503 - Malware scan unavailable, upload blocked for security
 ```
 
 ### Size Limit Test
