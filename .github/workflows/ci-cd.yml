@@ -76,10 +76,87 @@ jobs:
         with:
           files: ./apps/api/coverage/lcov.info,./apps/workers/coverage/lcov.info
 
+  test-e2e:
+    name: Run API E2E Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_DB: fileflow_test
+          POSTGRES_USER: fileflow
+          POSTGRES_PASSWORD: test123
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+      s3:
+        image: localstack/localstack:3
+        env:
+          SERVICES: s3
+          AWS_DEFAULT_REGION: us-east-1
+        ports:
+          - 4566:4566
+        options: >-
+          --health-cmd "curl -f http://localhost:4566/_localstack/health || exit 1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run DB migrations
+        run: npm run db:migrate:deploy
+        env:
+          DATABASE_URL: postgresql://fileflow:test123@localhost:5432/fileflow_test
+
+      - name: Run API e2e tests
+        run: npm exec --workspace=api jest -- --config test/jest-e2e.json --runInBand
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://fileflow:test123@localhost:5432/fileflow_test
+          REDIS_HOST: localhost
+          REDIS_PORT: 6379
+          JWT_SECRET: test-secret
+          JWT_REFRESH_SECRET: test-refresh-secret
+          ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          S3_ENDPOINT: http://localhost:4566
+          S3_ACCESS_KEY_ID: test
+          S3_SECRET_ACCESS_KEY: test
+          S3_REGION: us-east-1
+          S3_BUCKET: fileflow-files
+          AWS_REGION: us-east-1
+
   build:
     name: Build Images
     runs-on: ubuntu-latest
-    needs: test
+    needs: [test, test-e2e]
     if: github.event_name == 'push'
     
     permissions:
@@ -147,9 +224,66 @@ jobs:
           key: ${{ secrets.STAGING_SSH_KEY }}
           script: |
             cd /opt/fileflow
-            docker-compose -f docker-compose.prod.yml pull
-            docker-compose -f docker-compose.prod.yml up -d
-            docker-compose -f docker-compose.prod.yml exec -T api npm run db:migrate
+            COMPOSE_FILE=docker-compose.prod.yml
+            ROLLBACK_FILE=docker-compose.rollback.yml
+            DEPLOY_FAILED=0
+
+            rollback() {
+              echo "Rollback iniciado: restaurando imagens anteriores de api/workers/web..."
+              cat > "$ROLLBACK_FILE" <<'EOF'
+            services:
+              api:
+                image: fileflow-api:rollback
+              workers:
+                image: fileflow-workers:rollback
+              web:
+                image: fileflow-web:rollback
+            EOF
+              docker-compose -f "$COMPOSE_FILE" -f "$ROLLBACK_FILE" up -d --no-deps api workers web
+              docker-compose -f "$COMPOSE_FILE" up -d --no-deps nginx
+              rm -f "$ROLLBACK_FILE"
+            }
+
+            docker tag "$(docker inspect "$(docker-compose -f "$COMPOSE_FILE" ps -q api)" --format '{{.Image}}')" fileflow-api:rollback || DEPLOY_FAILED=1
+            docker tag "$(docker inspect "$(docker-compose -f "$COMPOSE_FILE" ps -q workers)" --format '{{.Image}}')" fileflow-workers:rollback || DEPLOY_FAILED=1
+            docker tag "$(docker inspect "$(docker-compose -f "$COMPOSE_FILE" ps -q web)" --format '{{.Image}}')" fileflow-web:rollback || DEPLOY_FAILED=1
+
+            [ "$DEPLOY_FAILED" -eq 0 ] || { echo "Falha ao gerar snapshot para rollback."; rollback; exit 1; }
+
+            docker-compose -f "$COMPOSE_FILE" pull api workers web || DEPLOY_FAILED=1
+            [ "$DEPLOY_FAILED" -eq 0 ] && docker-compose -f "$COMPOSE_FILE" up -d --no-deps --build api workers web nginx || DEPLOY_FAILED=1
+            [ "$DEPLOY_FAILED" -eq 0 ] && docker-compose -f "$COMPOSE_FILE" exec -T api npm run db:migrate || DEPLOY_FAILED=1
+
+            if [ "$DEPLOY_FAILED" -eq 0 ]; then
+              API_HEALTHY=0
+              for i in 1 2 3 4 5 6 7 8 9 10; do
+                if docker-compose -f "$COMPOSE_FILE" exec -T api node -e "require('http').get('http://localhost:3001/api/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1));"; then
+                  API_HEALTHY=1
+                  break
+                fi
+                echo "Aguardando health da API (tentativa $i/10)..."
+                sleep 6
+              done
+              [ "$API_HEALTHY" -eq 1 ] || DEPLOY_FAILED=1
+            fi
+
+            if [ "$DEPLOY_FAILED" -eq 0 ]; then
+              WEB_HEALTHY=0
+              for i in 1 2 3 4 5 6 7 8 9 10; do
+                if docker-compose -f "$COMPOSE_FILE" exec -T web node -e "require('http').get('http://localhost:3000', (r) => process.exit(r.statusCode >= 200 && r.statusCode < 400 ? 0 : 1)).on('error', () => process.exit(1));"; then
+                  WEB_HEALTHY=1
+                  break
+                fi
+                echo "Aguardando health do web (tentativa $i/10)..."
+                sleep 6
+              done
+              [ "$WEB_HEALTHY" -eq 1 ] || DEPLOY_FAILED=1
+            fi
+
+            if [ "$DEPLOY_FAILED" -ne 0 ]; then
+              rollback
+              exit 1
+            fi
 
   deploy-production:
     name: Deploy to Production
@@ -172,9 +306,66 @@ jobs:
           key: ${{ secrets.PROD_SSH_KEY }}
           script: |
             cd /opt/fileflow
-            docker-compose -f docker-compose.prod.yml pull
-            docker-compose -f docker-compose.prod.yml up -d --no-deps --build
-            docker-compose -f docker-compose.prod.yml exec -T api npm run db:migrate
+            COMPOSE_FILE=docker-compose.prod.yml
+            ROLLBACK_FILE=docker-compose.rollback.yml
+            DEPLOY_FAILED=0
+
+            rollback() {
+              echo "Rollback iniciado: restaurando imagens anteriores de api/workers/web..."
+              cat > "$ROLLBACK_FILE" <<'EOF'
+            services:
+              api:
+                image: fileflow-api:rollback
+              workers:
+                image: fileflow-workers:rollback
+              web:
+                image: fileflow-web:rollback
+            EOF
+              docker-compose -f "$COMPOSE_FILE" -f "$ROLLBACK_FILE" up -d --no-deps api workers web
+              docker-compose -f "$COMPOSE_FILE" up -d --no-deps nginx
+              rm -f "$ROLLBACK_FILE"
+            }
+
+            docker tag "$(docker inspect "$(docker-compose -f "$COMPOSE_FILE" ps -q api)" --format '{{.Image}}')" fileflow-api:rollback || DEPLOY_FAILED=1
+            docker tag "$(docker inspect "$(docker-compose -f "$COMPOSE_FILE" ps -q workers)" --format '{{.Image}}')" fileflow-workers:rollback || DEPLOY_FAILED=1
+            docker tag "$(docker inspect "$(docker-compose -f "$COMPOSE_FILE" ps -q web)" --format '{{.Image}}')" fileflow-web:rollback || DEPLOY_FAILED=1
+
+            [ "$DEPLOY_FAILED" -eq 0 ] || { echo "Falha ao gerar snapshot para rollback."; rollback; exit 1; }
+
+            docker-compose -f "$COMPOSE_FILE" pull api workers web || DEPLOY_FAILED=1
+            [ "$DEPLOY_FAILED" -eq 0 ] && docker-compose -f "$COMPOSE_FILE" up -d --no-deps --build api workers web nginx || DEPLOY_FAILED=1
+            [ "$DEPLOY_FAILED" -eq 0 ] && docker-compose -f "$COMPOSE_FILE" exec -T api npm run db:migrate || DEPLOY_FAILED=1
+
+            if [ "$DEPLOY_FAILED" -eq 0 ]; then
+              API_HEALTHY=0
+              for i in 1 2 3 4 5 6 7 8 9 10; do
+                if docker-compose -f "$COMPOSE_FILE" exec -T api node -e "require('http').get('http://localhost:3001/api/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1));"; then
+                  API_HEALTHY=1
+                  break
+                fi
+                echo "Aguardando health da API (tentativa $i/10)..."
+                sleep 6
+              done
+              [ "$API_HEALTHY" -eq 1 ] || DEPLOY_FAILED=1
+            fi
+
+            if [ "$DEPLOY_FAILED" -eq 0 ]; then
+              WEB_HEALTHY=0
+              for i in 1 2 3 4 5 6 7 8 9 10; do
+                if docker-compose -f "$COMPOSE_FILE" exec -T web node -e "require('http').get('http://localhost:3000', (r) => process.exit(r.statusCode >= 200 && r.statusCode < 400 ? 0 : 1)).on('error', () => process.exit(1));"; then
+                  WEB_HEALTHY=1
+                  break
+                fi
+                echo "Aguardando health do web (tentativa $i/10)..."
+                sleep 6
+              done
+              [ "$WEB_HEALTHY" -eq 1 ] || DEPLOY_FAILED=1
+            fi
+
+            if [ "$DEPLOY_FAILED" -ne 0 ]; then
+              rollback
+              exit 1
+            fi
 
       - name: Notify deployment
         if: success()
