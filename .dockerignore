@@ -1,0 +1,71 @@
+# Dependencies
+node_modules
+npm-debug.log
+yarn-error.log
+package-lock.json
+yarn.lock
+
+# Build artifacts
+dist
+build
+.next
+.turbo
+out
+
+# Environment files
+.env.local
+.env.*.local
+.env.development
+.env.test
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Git
+.git
+.gitignore
+.github
+
+# Documentation
+*.md
+!README.md
+docs
+
+# Tests
+coverage
+.nyc_output
+test
+*.test.ts
+*.spec.ts
+
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+
+# Temp files
+tmp
+temp
+.cache
+
+# OS files
+Thumbs.db
+.DS_Store
+
+# Deployment scripts
+deploy-*.ps1
+deploy-*.sh
+*.ps1
+*.sh
+
+# Database
+*.sql
+prisma/migrations

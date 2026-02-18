@@ -1,0 +1,542 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== USERS & AUTHENTICATION ====================
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  name      String
+  password  String
+  avatar    String?
+  role      UserRole @default(USER)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  teamMembers       TeamMember[]
+  ownedTeams        Team[]              @relation("TeamOwner")
+  createdApiKeys    ApiKey[]
+  files             File[]
+  jobs              Job[]
+  creditWallets     CreditWallet[]
+
+  auditLogs         AuditLog[]
+  creditTransactions CreditTransaction[]
+  pdfTemplates      PdfTemplate[]
+
+  @@map("users")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+  SUPER_ADMIN
+}
+
+// ==================== TEAMS ====================
+
+model Team {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique
+  ownerId     String
+  description String?
+  logo        String?
+  isActive    Boolean  @default(true)
+  stripeCustomerId String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  owner         User           @relation("TeamOwner", fields: [ownerId], references: [id])
+  members       TeamMember[]
+  subscription  Subscription?
+  files         File[]
+  jobs          Job[]
+  apiKeys       ApiKey[]
+  webhooks      Webhook[]
+  creditWallet  CreditWallet?
+  usageEvents   UsageEvent[]
+  auditLogs     AuditLog[]
+  payments      Payment[]
+  pdfTemplates  PdfTemplate[]
+
+  @@index([ownerId])
+  @@map("teams")
+}
+
+model TeamMember {
+  id        String         @id @default(uuid())
+  teamId    String
+  userId    String
+  role      TeamMemberRole @default(MEMBER)
+  joinedAt  DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  // Relations
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, userId])
+  @@index([teamId])
+  @@index([userId])
+  @@map("team_members")
+}
+
+enum TeamMemberRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+// ==================== PLANS & SUBSCRIPTIONS ====================
+
+model Plan {
+  id                 String   @id @default(uuid())
+  name               String   @unique
+  slug               String   @unique
+  description        String?
+  price              Decimal  @db.Decimal(10, 2)
+  stripePriceId      String?
+  billingPeriod      BillingPeriod @default(MONTHLY)
+  
+  // Limits
+  maxFilesPerDay     Int      @default(10)
+  maxFileSize        BigInt   @default(15728640) // 15MB in bytes
+  maxBatchFiles      Int      @default(1)
+  hasOcr             Boolean  @default(false)
+  hasPriority        Boolean  @default(false)
+  retentionDays      Int      @default(1)
+  hasTemplates       Boolean  @default(false)
+  apiRateLimitPerDay Int      @default(100)
+  
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  // Relations
+  subscriptions Subscription[]
+
+  @@map("plans")
+}
+
+enum BillingPeriod {
+  MONTHLY
+  YEARLY
+}
+
+model Subscription {
+  id              String             @id @default(uuid())
+  teamId          String             @unique
+  planId          String
+  status          SubscriptionStatus @default(ACTIVE)
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  stripeSubscriptionId String?
+  stripePriceId      String?
+  stripeCustomerId   String?
+  pendingPlanId      String?
+  pendingChangeAt    DateTime?
+  canceledAt      DateTime?
+  trialEndsAt     DateTime?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  // Relations
+  team     Team      @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  plan     Plan      @relation(fields: [planId], references: [id])
+  payments Payment[]
+
+  @@index([teamId])
+  @@index([planId])
+  @@map("subscriptions")
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  TRIALING
+}
+
+model Payment {
+  id             String        @id @default(uuid())
+  subscriptionId String?
+  teamId         String?
+  amount         Decimal       @db.Decimal(10, 2)
+  currency       String        @default("BRL")
+  status         PaymentStatus @default(PENDING)
+  provider       String        // stripe, paypal, etc
+  providerPaymentId String?
+  stripeInvoiceId String?
+  invoiceUrl     String?
+  receiptUrl     String?
+  type           String?       // CREDITS, SUBSCRIPTION
+  metadata       Json?
+  paidAt         DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  // Relations
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  team         Team?         @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionId])
+  @@index([teamId])
+  @@map("payments")
+}
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+// ==================== FILES & JOBS ====================
+
+model File {
+  id          String    @id @default(uuid())
+  teamId      String
+  userId      String
+  fileHash    String?
+  filename    String
+  originalName String
+  mimeType    String
+  size        BigInt
+  s3Key       String
+  s3Bucket    String
+  uploadedAt  DateTime  @default(now())
+  expiresAt   DateTime?
+  deletedAt   DateTime?
+
+  // Relations
+  team         Team      @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user         User      @relation(fields: [userId], references: [id])
+  inputJobs    Job[]     @relation("InputFiles")
+  outputJobs   Job[]     @relation("OutputFile")
+
+  @@index([teamId])
+  @@index([teamId, fileHash])
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("files")
+}
+
+model Job {
+  id            String     @id @default(uuid())
+  teamId        String
+  userId        String
+  type          JobType
+  status        JobStatus  @default(PENDING)
+  priority      Int        @default(0)
+  progress      Int        @default(0)
+  config        Json?
+  error         String?
+  queuedAt      DateTime   @default(now())
+  startedAt     DateTime?
+  completedAt   DateTime?
+  failedAt      DateTime?
+  expiresAt     DateTime?
+  
+  // Versioning
+  version       Int        @default(1)
+  parentJobId   String?
+  
+  // Output
+  outputFileId  String?    @unique
+
+  // Relations
+  team         Team       @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user         User       @relation(fields: [userId], references: [id])
+  inputFiles   File[]     @relation("InputFiles")
+  outputFile   File?      @relation("OutputFile", fields: [outputFileId], references: [id])
+  parentJob    Job?       @relation("JobVersions", fields: [parentJobId], references: [id])
+  childJobs    Job[]      @relation("JobVersions")
+  steps        JobStep[]
+  usageEvent   UsageEvent?
+
+  @@index([teamId])
+  @@index([userId])
+  @@index([status])
+  @@index([type])
+  @@index([parentJobId])
+  @@map("jobs")
+}
+
+enum JobType {
+  PDF_MERGE
+  PDF_SPLIT
+  PDF_COMPRESS
+  PDF_TO_IMAGE
+  IMAGE_TO_PDF
+  PDF_TO_WORD
+  OCR
+  REORDER_PAGES
+  ROTATE_PAGES
+  PROTECT_PDF
+  STUDIO_PROCESS
+}
+
+enum JobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELED
+}
+
+model JobStep {
+  id          String    @id @default(uuid())
+  jobId       String
+  stepNumber  Int
+  name        String
+  status      JobStatus @default(PENDING)
+  startedAt   DateTime?
+  completedAt DateTime?
+  error       String?
+  metadata    Json?
+
+  // Relations
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, stepNumber])
+  @@index([jobId])
+  @@map("job_steps")
+}
+
+// ==================== USAGE & CREDITS ====================
+
+model UsageEvent {
+  id          String   @id @default(uuid())
+  teamId      String
+  jobId       String   @unique
+  eventType   String
+  fileSize    BigInt
+  creditsCost Int      @default(0)
+  timestamp   DateTime @default(now())
+
+  // Relations
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  job  Job  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([teamId])
+  @@index([timestamp])
+  @@map("usage_events")
+}
+
+model CreditWallet {
+  id        String   @id @default(uuid())
+  teamId    String   @unique
+  userId    String
+  balance   Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  team         Team                @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user         User                @relation(fields: [userId], references: [id])
+  transactions CreditTransaction[]
+
+  @@index([teamId])
+  @@map("credit_wallets")
+}
+
+model CreditTransaction {
+  id          String              @id @default(uuid())
+  walletId    String
+  userId      String
+  amount      Int
+  type        CreditTransactionType
+  description String?
+  metadata    Json?
+  createdAt   DateTime            @default(now())
+
+  // Relations
+  wallet CreditWallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  user   User         @relation(fields: [userId], references: [id])
+
+  @@index([walletId])
+  @@index([createdAt])
+  @@map("credit_transactions")
+}
+
+enum CreditTransactionType {
+  PURCHASE
+  REFUND
+  USAGE
+  BONUS
+  EXPIRATION
+}
+
+// ==================== API INTEGRATION ====================
+
+model ApiKey {
+  id                  String    @id @default(uuid())
+  teamId              String
+  name                String
+  keyPrefix           String
+  keyHash             String    @unique
+  isActive            Boolean   @default(true)
+  rateLimitPerMinute  Int       @default(60)
+  rateLimitPerDay     Int       @default(1000)
+  allowedIps          String[]
+  lastUsedAt          DateTime?
+  expiresAt           DateTime?
+  createdAt           DateTime  @default(now())
+  createdBy           String
+
+  // Relations
+  team      Team      @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  creator   User      @relation(fields: [createdBy], references: [id])
+  logs      ApiLog[]
+
+  @@index([teamId])
+  @@index([keyHash])
+  @@map("api_keys")
+}
+
+model ApiLog {
+  id                String   @id @default(uuid())
+  apiKeyId          String?
+  teamId            String
+  endpoint          String
+  method            String
+  statusCode        Int
+  responseTimeMs    Int?
+  ipAddress         String?
+  userAgent         String?
+  requestBodySize   Int?
+  responseBodySize  Int?
+  errorMessage      String?
+  createdAt         DateTime @default(now())
+
+  // Relations
+  apiKey ApiKey? @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
+
+  @@index([apiKeyId])
+  @@index([teamId])
+  @@index([createdAt])
+  @@map("api_logs")
+}
+
+model Webhook {
+  id          String   @id @default(uuid())
+  teamId      String
+  url         String
+  secret      String
+  events      String[]
+  isActive    Boolean  @default(true)
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  team       Team               @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  deliveries WebhookDelivery[]
+
+  @@index([teamId])
+  @@map("webhooks")
+}
+
+model WebhookDelivery {
+  id             String   @id @default(uuid())
+  webhookId      String
+  jobId          String?
+  eventType      String
+  payload        Json
+  status         WebhookDeliveryStatus @default(PENDING)
+  attempts       Int      @default(0)
+  maxAttempts    Int      @default(3)
+  responseStatus Int?
+  responseBody   String?
+  errorMessage   String?
+  deliveredAt    DateTime?
+  nextRetryAt    DateTime?
+  createdAt      DateTime @default(now())
+
+  // Relations
+  webhook Webhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+
+  @@index([webhookId])
+  @@index([status])
+  @@index([nextRetryAt])
+  @@map("webhook_deliveries")
+}
+
+enum WebhookDeliveryStatus {
+  PENDING
+  DELIVERED
+  FAILED
+}
+
+// ==================== AUDIT & COMPLIANCE ====================
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  teamId      String
+  userId      String
+  action      String
+  resource    String
+  resourceId  String?
+  metadata    Json?
+  ipAddress   String?
+  userAgent   String?
+  timestamp   DateTime @default(now())
+
+  // Relations
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([teamId])
+  @@index([userId])
+  @@index([timestamp])
+  @@index([action])
+  @@map("audit_logs")
+}
+
+model CreditPackage {
+  id        String   @id @default(uuid())
+  name      String
+  credits   Int
+  bonus     Int      @default(0)
+  price     Decimal  @db.Decimal(10, 2)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("credit_packages")
+}
+
+model PdfTemplate {
+  id          String   @id @default(uuid())
+  teamId      String
+  userId      String
+  name        String
+  description String?
+  actions     Json
+  isPublic    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([teamId])
+  @@index([userId])
+  @@map("pdf_templates")
+}

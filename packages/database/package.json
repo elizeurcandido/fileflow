@@ -1,0 +1,28 @@
+{
+    "name": "@fileflow/database",
+    "version": "1.0.0",
+    "description": "Database schema and migrations for FileFlow",
+    "main": "index.ts",
+    "types": "index.ts",
+    "scripts": {
+        "db:generate": "prisma generate --schema=./prisma/schema.prisma",
+        "db:push": "prisma db push --schema=./prisma/schema.prisma",
+        "db:migrate": "prisma migrate dev --schema=./prisma/schema.prisma",
+        "db:migrate:baseline": "prisma migrate resolve --applied 20260216180000_init_baseline --schema=./prisma/schema.prisma",
+        "db:migrate:status": "prisma migrate status --schema=./prisma/schema.prisma",
+        "db:migrate:deploy": "node ./scripts/prisma-safe-deploy.js",
+        "db:migrate:deploy:force": "prisma migrate deploy --schema=./prisma/schema.prisma",
+        "db:migrate:reset": "prisma migrate reset --schema=./prisma/schema.prisma",
+        "db:studio": "prisma studio --schema=./prisma/schema.prisma",
+        "db:seed": "ts-node prisma/seed.ts",
+        "build": "node ./scripts/prisma-build-safe.js"
+    },
+    "dependencies": {
+        "@prisma/client": "^5.9.0"
+    },
+    "devDependencies": {
+        "prisma": "^5.9.0",
+        "ts-node": "^10.9.2",
+        "typescript": "^5.4.5"
+    }
+}

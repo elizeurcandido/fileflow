@@ -1,0 +1,315 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fileflow
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: fileflow-secrets
+  namespace: fileflow
+type: Opaque
+stringData:
+  database-url: postgresql://fileflow:password@postgres:5432/fileflow
+  jwt-secret: change-this-to-a-secure-secret
+  jwt-refresh-secret: change-this-to-another-secure-secret
+  redis-password: change-this-redis-password
+  s3-access-key: your-s3-access-key
+  s3-secret-key: your-s3-secret-key
+  stripe-secret-key: sk_live_xxx
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fileflow-config
+  namespace: fileflow
+data:
+  REDIS_HOST: redis-service
+  REDIS_PORT: "6379"
+  S3_ENDPOINT: https://s3.amazonaws.com
+  S3_REGION: us-east-1
+  S3_BUCKET: fileflow-production
+  NODE_ENV: production
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fileflow-api
+  namespace: fileflow
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: fileflow-api
+  template:
+    metadata:
+      labels:
+        app: fileflow-api
+    spec:
+      containers:
+      - name: api
+        image: ghcr.io/yourusername/fileflow-api:latest
+        ports:
+        - containerPort: 3001
+        env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: fileflow-secrets
+              key: database-url
+        - name: JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: fileflow-secrets
+              key: jwt-secret
+        - name: REDIS_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: fileflow-config
+              key: REDIS_HOST
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: fileflow-secrets
+              key: redis-password
+        - name: S3_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: fileflow-secrets
+              key: s3-access-key
+        - name: S3_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: fileflow-secrets
+              key: s3-secret-key
+        envFrom:
+        - configMapRef:
+            name: fileflow-config
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "500m"
+          limits:
+            memory: "1Gi"
+            cpu: "1000m"
+        livenessProbe:
+          httpGet:
+            path: /api/health
+            port: 3001
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /api/health
+            port: 3001
+          initialDelaySeconds: 10
+          periodSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-service
+  namespace: fileflow
+spec:
+  selector:
+    app: fileflow-api
+  ports:
+  - protocol: TCP
+    port: 3001
+    targetPort: 3001
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fileflow-workers
+  namespace: fileflow
+spec:
+  replicas: 5
+  selector:
+    matchLabels:
+      app: fileflow-workers
+  template:
+    metadata:
+      labels:
+        app: fileflow-workers
+    spec:
+      containers:
+      - name: workers
+        image: ghcr.io/yourusername/fileflow-workers:latest
+        env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: fileflow-secrets
+              key: database-url
+        - name: REDIS_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: fileflow-config
+              key: REDIS_HOST
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: fileflow-secrets
+              key: redis-password
+        - name: S3_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: fileflow-secrets
+              key: s3-access-key
+        - name: S3_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: fileflow-secrets
+              key: s3-secret-key
+        envFrom:
+        - configMapRef:
+            name: fileflow-config
+        resources:
+          requests:
+            memory: "1Gi"
+            cpu: "1000m"
+          limits:
+            memory: "2Gi"
+            cpu: "2000m"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fileflow-web
+  namespace: fileflow
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: fileflow-web
+  template:
+    metadata:
+      labels:
+        app: fileflow-web
+    spec:
+      containers:
+      - name: web
+        image: ghcr.io/yourusername/fileflow-web:latest
+        ports:
+        - containerPort: 3000
+        env:
+        - name: NEXT_PUBLIC_API_URL
+          value: https://api.yourdomain.com
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /
+            port: 3000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 3000
+          initialDelaySeconds: 10
+          periodSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-service
+  namespace: fileflow
+spec:
+  selector:
+    app: fileflow-web
+  ports:
+  - protocol: TCP
+    port: 3000
+    targetPort: 3000
+  type: ClusterIP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fileflow-ingress
+  namespace: fileflow
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  tls:
+  - hosts:
+    - yourdomain.com
+    - api.yourdomain.com
+    secretName: fileflow-tls
+  rules:
+  - host: yourdomain.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: web-service
+            port:
+              number: 3000
+  - host: api.yourdomain.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: api-service
+            port:
+              number: 3001
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api-hpa
+  namespace: fileflow
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: fileflow-api
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: workers-hpa
+  namespace: fileflow
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: fileflow-workers
+  minReplicas: 3
+  maxReplicas: 20
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 75

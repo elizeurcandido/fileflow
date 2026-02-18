@@ -1,0 +1,53 @@
+{
+  "name": "fileflow",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FileFlow - Multi-tenant SaaS for PDF manipulation and automation",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "lint": "turbo run lint",
+    "clean": "turbo run clean && rimraf node_modules",
+    "dev:web": "turbo run dev --filter=web",
+    "dev:api": "turbo run dev --filter=api",
+    "dev:workers": "turbo run dev --filter=workers",
+    "docker:up": "docker-compose up -d",
+    "docker:down": "docker-compose down",
+    "db:migrate": "npm run db:migrate --workspace=@fileflow/database",
+    "db:migrate:status": "npm run db:migrate:status --workspace=@fileflow/database",
+    "db:migrate:deploy": "npm run db:migrate:deploy --workspace=@fileflow/database",
+    "db:seed": "npm run db:seed --workspace=@fileflow/database",
+    "db:generate": "npm run db:generate --workspace=@fileflow/database"
+  },
+  "devDependencies": {
+    "@prisma/client": "^5.22.0",
+    "@types/bull": "^3.15.9",
+    "turbo": "^2.0.0",
+    "typescript": "^5.4.5",
+    "rimraf": "^6.0.1"
+  },
+  "engines": {
+    "node": ">=18.0.0",
+    "npm": ">=9.0.0"
+  },
+  "packageManager": "npm@9.8.1",
+  "dependencies": {
+    "@aws-sdk/s3-request-presigner": "^3.990.0",
+    "@nestjs/schedule": "^6.1.1",
+    "bcrypt": "^6.0.0",
+    "clamscan": "^2.4.0",
+    "date-fns": "^4.1.0",
+    "dotenv": "^17.3.1",
+    "express": "^5.2.1",
+    "file-type": "^21.3.0",
+    "ioredis": "^5.9.3",
+    "jsonwebtoken": "^9.0.3",
+    "winston": "^3.19.0",
+    "winston-daily-rotate-file": "^5.0.0"
+  }
+}

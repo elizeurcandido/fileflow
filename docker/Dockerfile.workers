@@ -1,0 +1,51 @@
+FROM node:18-alpine AS base
+
+# Install dependencies only when needed
+FROM base AS deps
+RUN apk add --no-cache libc6-compat
+WORKDIR /app
+
+# Copy package files
+COPY package.json package-lock.json* ./
+COPY apps/workers/package.json ./apps/workers/
+COPY packages/types/package.json ./packages/types/
+COPY packages/config/package.json ./packages/config/
+
+# Install dependencies
+RUN npm ci
+
+# Rebuild the source code only when needed
+FROM base AS builder
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+
+# Build shared packages first
+RUN npm run build --workspace=@fileflow/types
+RUN npm run build --workspace=@fileflow/config
+
+# Build Workers
+RUN npm run build --workspace=workers
+
+# Production image
+FROM base AS runner
+WORKDIR /app
+
+ENV NODE_ENV production
+
+# Runtime binaries required by workers:
+# - qpdf: PDF encryption/protection
+# - ghostscript: stronger PDF compression pipeline
+RUN apk add --no-cache qpdf ghostscript
+
+RUN addgroup --system --gid 1001 nodejs
+RUN adduser --system --uid 1001 nestjs
+
+COPY --from=builder /app/apps/workers/dist ./dist
+COPY --from=builder /app/apps/workers/package.json ./
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/packages ./packages
+
+USER nestjs
+
+CMD ["node", "dist/main"]
