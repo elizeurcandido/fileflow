@@ -137,7 +137,7 @@ jobs:
           DATABASE_URL: postgresql://fileflow:test123@localhost:5432/fileflow_test
 
       - name: Run API e2e tests
-        run: npm exec --workspace=api jest -- --config test/jest-e2e.json --runInBand
+        run: npm run test:e2e --workspace=api
         env:
           NODE_ENV: test
           DATABASE_URL: postgresql://fileflow:test123@localhost:5432/fileflow_test
