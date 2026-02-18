@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import {
+    Injectable,
+    NotFoundException,
+    BadRequestException,
+    ServiceUnavailableException,
+} from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bull';
 import { Queue } from 'bull';
 import { PrismaService } from '../prisma/prisma.service';
@@ -8,6 +13,7 @@ import { JobType, JobStatus } from '@fileflow/types';
 import { PLAN_LIMITS } from '@fileflow/config';
 import { File, Job } from '@prisma/client';
 import { UploadValidatorService } from '../security/upload-validator.service';
+import { MalwareScannerService } from '../security/malware-scanner.service';
 
 interface UploadSubscription {
     plan: keyof typeof PLAN_LIMITS;
@@ -22,6 +28,7 @@ export class FilesService {
         private s3Service: S3Service,
         private configService: ConfigService,
         private uploadValidator: UploadValidatorService,
+        private malwareScanner: MalwareScannerService,
     ) { }
 
     /**
@@ -67,6 +74,22 @@ export class FilesService {
 
         if (!validation.valid) {
             throw new BadRequestException(validation.error || 'Invalid file');
+        }
+
+        let scanResult: { isInfected: boolean };
+        try {
+            scanResult = await this.malwareScanner.scanBuffer(
+                file.buffer,
+                file.originalname,
+            );
+        } catch {
+            throw new ServiceUnavailableException(
+                'Malware scan unavailable, upload blocked for security',
+            );
+        }
+
+        if (scanResult.isInfected) {
+            throw new BadRequestException('Malware detected in uploaded file');
         }
 
         if (validation.hash) {

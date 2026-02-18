@@ -1,19 +1,27 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import * as AWS from 'aws-sdk';
+import {
+    S3Client,
+    PutObjectCommand,
+    GetObjectCommand,
+    DeleteObjectCommand,
+} from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 @Injectable()
 export class S3Service {
-    private s3: AWS.S3;
+    private s3: S3Client;
     private bucket: string;
 
     constructor(private configService: ConfigService) {
-        this.s3 = new AWS.S3({
+        this.s3 = new S3Client({
             endpoint: this.configService.get('S3_ENDPOINT'),
-            accessKeyId: this.configService.get('S3_ACCESS_KEY'),
-            secretAccessKey: this.configService.get('S3_SECRET_KEY'),
-            s3ForcePathStyle: true,
-            signatureVersion: 'v4',
+            credentials: {
+                accessKeyId: this.configService.get('S3_ACCESS_KEY') || '',
+                secretAccessKey: this.configService.get('S3_SECRET_KEY') || '',
+            },
+            forcePathStyle: true,
+            region: this.configService.get('S3_REGION', 'us-east-1'),
         });
         this.bucket = this.configService.get('S3_BUCKET', 'fileflow-files');
     }
@@ -26,14 +34,12 @@ export class S3Service {
     ): Promise<{ key: string; url: string }> {
         const key = `${teamId}/${Date.now()}-${filename}`;
 
-        await this.s3
-            .putObject({
-                Bucket: this.bucket,
-                Key: key,
-                Body: buffer,
-                ContentType: mimeType,
-            })
-            .promise();
+        await this.s3.send(new PutObjectCommand({
+            Bucket: this.bucket,
+            Key: key,
+            Body: buffer,
+            ContentType: mimeType,
+        }));
 
         const url = `${this.configService.get('S3_ENDPOINT')}/${this.bucket}/${key}`;
 
@@ -41,30 +47,26 @@ export class S3Service {
     }
 
     async downloadFile(key: string): Promise<Buffer> {
-        const result = await this.s3
-            .getObject({
-                Bucket: this.bucket,
-                Key: key,
-            })
-            .promise();
+        const result = await this.s3.send(new GetObjectCommand({
+            Bucket: this.bucket,
+            Key: key,
+        }));
 
-        return result.Body as Buffer;
+        const bytes = await result.Body?.transformToByteArray();
+        return Buffer.from(bytes || []);
     }
 
     async deleteFile(key: string): Promise<void> {
-        await this.s3
-            .deleteObject({
-                Bucket: this.bucket,
-                Key: key,
-            })
-            .promise();
+        await this.s3.send(new DeleteObjectCommand({
+            Bucket: this.bucket,
+            Key: key,
+        }));
     }
 
     async getSignedUrl(key: string, expiresIn: number = 3600): Promise<string> {
-        return this.s3.getSignedUrlPromise('getObject', {
+        return getSignedUrl(this.s3, new GetObjectCommand({
             Bucket: this.bucket,
             Key: key,
-            Expires: expiresIn,
-        });
+        }), { expiresIn });
     }
 }

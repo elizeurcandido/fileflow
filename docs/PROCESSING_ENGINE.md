@@ -167,7 +167,7 @@ npm install --workspace=workers pdf-lib sharp pdf2pic tesseract.js
 - ✅ Isolamento multi-tenant
 - ✅ Links de download assinados (1h TTL)
 - ✅ Limpeza automática de arquivos
-- 🔄 TODO: Scan de malware (ClamAV)
+- 🔄 Scan de malware (ClamAV) integrado no fluxo de upload (fail-secure)
 
 ## Performance
 
@@ -183,3 +183,4 @@ npm install --workspace=workers pdf-lib sharp pdf2pic tesseract.js
 - ✅ API endpoints prontos
 - 🔄 Frontend UI pendente
 - 🔄 Integração PDF→Word pendente
+

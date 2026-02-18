@@ -18,6 +18,8 @@
     "dev:workers": "turbo run dev --filter=workers",
     "docker:up": "docker-compose up -d",
     "docker:down": "docker-compose down",
+    "ops:check-s3": "node ./scripts/check-s3.js",
+    "ops:check-s3:create": "node ./scripts/check-s3.js --create",
     "db:migrate": "npm run db:migrate --workspace=@fileflow/database",
     "db:migrate:status": "npm run db:migrate:status --workspace=@fileflow/database",
     "db:migrate:deploy": "npm run db:migrate:deploy --workspace=@fileflow/database",
@@ -37,6 +39,7 @@
   },
   "packageManager": "npm@9.8.1",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.990.0",
     "@aws-sdk/s3-request-presigner": "^3.990.0",
     "@nestjs/schedule": "^6.1.1",
     "bcrypt": "^6.0.0",

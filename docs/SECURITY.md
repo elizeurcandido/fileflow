@@ -219,3 +219,7 @@ for i in {1..20}; do curl /files/list; done
 - High malware detection rate
 - Encryption errors
 - S3 upload failures
+
+## Secrets Governance
+
+Operational hardening for secrets management (provider, rotation, access policy, audit): see docs/SECRETS_HARDENING.md.
