@@ -11,7 +11,10 @@ function runBuild() {
   return spawnSync(process.execPath, [nextCli, 'build'], {
     cwd: projectRoot,
     stdio: 'inherit',
-    env: process.env,
+    env: {
+      ...process.env,
+      NEXT_DISABLE_SWC_WORKER: '1',
+    },
   });
 }
 
