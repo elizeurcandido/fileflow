@@ -31,10 +31,46 @@ function Wait-Port {
     return $false
 }
 
+function Wait-Http {
+    param(
+        [string]$Url,
+        [int]$TimeoutSeconds = 60
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $status = (Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 8).StatusCode
+            if ($status -ge 200 -and $status -lt 500) {
+                return $true
+            }
+        } catch {
+            # keep waiting
+        }
+        Start-Sleep -Seconds 2
+    }
+    return $false
+}
+
+function Stop-PortProcess {
+    param([int]$Port)
+    $conns = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue
+    foreach ($conn in $conns) {
+        if ($conn.OwningProcess -gt 0) {
+            Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
 
 Write-Step "Projeto: $root"
+
+Write-Step "Limpando portas 3000 e 3001 (processos antigos)"
+Stop-PortProcess -Port 3000
+Stop-PortProcess -Port 3001
+Start-Sleep -Seconds 1
 
 if (-not $SkipDocker) {
     Write-Step "Subindo dependencias Docker (postgres, redis, minio)"
@@ -83,22 +119,8 @@ Start-Process -FilePath "npm.cmd" `
 Write-Step "Aguardando API/Web subirem"
 Start-Sleep -Seconds 16
 
-$apiReady = $false
-$webReady = $false
-
-try {
-    $apiStatus = (Invoke-WebRequest -Uri "http://127.0.0.1:3001/api/health" -UseBasicParsing -TimeoutSec 10).StatusCode
-    $apiReady = ($apiStatus -ge 200 -and $apiStatus -lt 500)
-} catch {
-    $apiReady = $false
-}
-
-try {
-    $webStatus = (Invoke-WebRequest -Uri "http://127.0.0.1:3000" -UseBasicParsing -TimeoutSec 10).StatusCode
-    $webReady = ($webStatus -ge 200 -and $webStatus -lt 500)
-} catch {
-    $webReady = $false
-}
+$apiReady = Wait-Http -Url "http://127.0.0.1:3001/api/health" -TimeoutSeconds 70
+$webReady = Wait-Http -Url "http://127.0.0.1:3000" -TimeoutSeconds 25
 
 if (-not $webReady) {
     $webEperm = $false
@@ -110,8 +132,15 @@ if (-not $webReady) {
     }
 
     if ($webEperm) {
-        Write-Step "Fallback WEB: dev falhou com EPERM, executando build + start"
-        npm.cmd run build --workspace=web
+        Write-Step "Fallback WEB: dev falhou com EPERM"
+
+        Stop-PortProcess -Port 3000
+        $buildId = Join-Path $root "apps\web\.next\BUILD_ID"
+        if (-not (Test-Path $buildId)) {
+            Write-Step "WEB sem build detectado, executando build"
+            npm.cmd run build --workspace=web
+        }
+
         if ($LASTEXITCODE -eq 0) {
             Start-Process -FilePath "npm.cmd" `
                 -ArgumentList "run", "start", "--workspace=web" `
@@ -119,13 +148,7 @@ if (-not $webReady) {
                 -RedirectStandardOutput $webOut `
                 -RedirectStandardError $webErr
 
-            Start-Sleep -Seconds 8
-            try {
-                $webStatus = (Invoke-WebRequest -Uri "http://127.0.0.1:3000" -UseBasicParsing -TimeoutSec 10).StatusCode
-                $webReady = ($webStatus -ge 200 -and $webStatus -lt 500)
-            } catch {
-                $webReady = $false
-            }
+            $webReady = Wait-Http -Url "http://127.0.0.1:3000" -TimeoutSeconds 60
         }
     }
 }

@@ -7,10 +7,10 @@ function Show-Port {
     $conns = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue
     if ($conns) {
         foreach ($conn in $conns) {
-            Write-Host "Porta $Port: LISTEN (PID $($conn.OwningProcess))" -ForegroundColor Green
+            Write-Host "Porta ${Port}: LISTEN (PID $($conn.OwningProcess))" -ForegroundColor Green
         }
     } else {
-        Write-Host "Porta $Port: fechada" -ForegroundColor Yellow
+        Write-Host "Porta ${Port}: fechada" -ForegroundColor Yellow
     }
 }
 
@@ -21,9 +21,9 @@ function Show-Health {
     )
     try {
         $status = (Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 8).StatusCode
-        Write-Host "$Name: HTTP $status ($Url)" -ForegroundColor Green
+        Write-Host "${Name}: HTTP $status ($Url)" -ForegroundColor Green
     } catch {
-        Write-Host "$Name: indisponivel ($Url)" -ForegroundColor Yellow
+        Write-Host "${Name}: indisponivel ($Url)" -ForegroundColor Yellow
     }
 }
 
