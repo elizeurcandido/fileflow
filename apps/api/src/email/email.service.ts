@@ -1,11 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
-import * as AWS from 'aws-sdk';
+import { SESClient, SendEmailCommand } from '@aws-sdk/client-ses';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
 export class EmailService {
     private readonly logger = new Logger(EmailService.name);
-    private readonly ses: AWS.SES;
+    private readonly ses: SESClient;
     private readonly fromAddress: string;
 
     constructor(private prisma: PrismaService) {
@@ -15,11 +15,21 @@ export class EmailService {
             throw new Error('EMAIL_FROM is required to send emails');
         }
 
-        this.ses = new AWS.SES({
-            region: process.env.AWS_REGION || process.env.S3_REGION || 'us-east-1',
-            accessKeyId: process.env.AWS_ACCESS_KEY_ID || process.env.S3_ACCESS_KEY_ID,
-            secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || process.env.S3_SECRET_ACCESS_KEY,
-            endpoint: process.env.AWS_ENDPOINT,
+        const region = process.env.AWS_REGION || process.env.S3_REGION || 'us-east-1';
+        const accessKeyId = process.env.AWS_ACCESS_KEY_ID || process.env.S3_ACCESS_KEY_ID;
+        const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY || process.env.S3_SECRET_ACCESS_KEY;
+
+        this.ses = new SESClient({
+            region,
+            endpoint: process.env.AWS_ENDPOINT || undefined,
+            ...(accessKeyId && secretAccessKey
+                ? {
+                    credentials: {
+                        accessKeyId,
+                        secretAccessKey,
+                    },
+                }
+                : {}),
         });
     }
 
@@ -69,7 +79,7 @@ export class EmailService {
             throw new Error(`No recipients found for team ${teamId}`);
         }
 
-        await this.ses.sendEmail({
+        await this.ses.send(new SendEmailCommand({
             Destination: { ToAddresses: toAddresses },
             Message: {
                 Subject: { Data: subject, Charset: 'UTF-8' },
@@ -79,7 +89,7 @@ export class EmailService {
                 },
             },
             Source: this.fromAddress,
-        }).promise();
+        }));
 
         this.logger.log(`Email sent: subject="${subject}" recipients=${toAddresses.length} team=${teamId}`);
     }
