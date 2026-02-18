@@ -49,8 +49,6 @@ tmp/
 
 # env files
 .env.*
-!.env.example
-!**/.env.example
 apps/api/.env
 apps/web/.env
 packages/**/.env
