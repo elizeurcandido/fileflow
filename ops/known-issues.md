@@ -19,3 +19,4 @@ Registro central de problemas conhecidos para evitar retrabalho e regressoes.
 | KI-013 | Instabilidade intermitente no build do web por erros de arquivo em `.next` (ENOTEMPTY/ENOENT) no Windows | resolvido | medio | fix: `ops/fixes/2026-02-18-FIX-WEB-BUILD-SAFE-NEXT-CLEANUP-RETRY.md` |
 | KI-014 | Malware scanner declarado, mas nao integrado no fluxo real de upload (`FilesService`) | resolvido | alto | fix: `ops/fixes/2026-02-18-FIX-UPLOAD-MALWARE-SCAN-INTEGRATION.md` |
 | KI-015 | Swagger publico em producao via `/api/docs` | resolvido | alto | fix: `ops/fixes/2026-02-18-FIX-SWAGGER-PRODUCTION-EXPOSURE.md` |
+| KI-016 | Instabilidade intermitente no build de API/Workers por erro de limpeza de `dist` (`ENOTEMPTY`) no Windows | resolvido | medio | fix: `ops/fixes/2026-02-18-FIX-NEST-BUILD-SAFE-DIST-CLEANUP-RETRY.md` |
