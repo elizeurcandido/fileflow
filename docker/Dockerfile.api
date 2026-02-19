@@ -1,9 +1,9 @@
 FROM node:18-alpine AS base
+RUN apk add --no-cache libc6-compat
+WORKDIR /app
 
 # Install dependencies only when needed
 FROM base AS deps
-RUN apk add --no-cache libc6-compat
-WORKDIR /app
 
 # Copy package files
 COPY package.json package-lock.json* ./
@@ -29,22 +29,22 @@ RUN npm run build --workspace=api
 
 # Production image
 FROM base AS runner
-WORKDIR /app
 
-ENV NODE_ENV production
+ENV NODE_ENV=production
 
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nestjs
 
 COPY --from=builder /app/apps/api/dist ./dist
 COPY --from=builder /app/apps/api/package.json ./
-COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/packages ./packages
+COPY --from=deps /app/node_modules ./node_modules
+RUN npm prune --omit=dev
 
 USER nestjs
 
 EXPOSE 3001
 
-ENV PORT 3001
+ENV PORT=3001
 
-CMD ["node", "dist/main"]
+CMD ["node", "dist/main.js"]

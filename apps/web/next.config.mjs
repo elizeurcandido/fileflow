@@ -3,7 +3,7 @@ const nextConfig = {
     transpilePackages: ['@fileflow/types', '@fileflow/config'],
     experimental: {
         webpackBuildWorker: false,
-        workerThreads: false,
+        workerThreads: true,
     },
     eslint: {
         ignoreDuringBuilds: true,
